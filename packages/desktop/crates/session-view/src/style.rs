@@ -455,6 +455,28 @@ fn mix_table_fmt_epoch(raw_epoch: u64, edit_epoch: u64) -> u64 {
     if mixed == raw_epoch { mixed ^ 1 } else { mixed }
 }
 
+/// Drops empty/inverted spans and sorts/merges overlapping or adjacent ranges, matching
+/// `rune_kit`'s private `normalize_ranges` so zero-width edits (such as colon insertions in
+/// `table_fmt.rs`) remain inside merged adjacent ranges when remapping.
+fn normalize_highlight_ranges(ranges: &[Range<usize>]) -> Vec<Range<usize>> {
+    let mut out: Vec<Range<usize>> = ranges.iter().filter(|r| r.start < r.end).cloned().collect();
+    if out.len() <= 1 || out.windows(2).all(|w| w[0].end < w[1].start) {
+        return out;
+    }
+    out.sort_unstable_by_key(|r| (r.start, r.end));
+    let mut merged: Vec<Range<usize>> = Vec::with_capacity(out.len());
+    for r in out {
+        if let Some(prev) = merged.last_mut()
+            && prev.end >= r.start
+        {
+            prev.end = prev.end.max(r.end);
+        } else {
+            merged.push(r);
+        }
+    }
+    merged
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn markdown_styled_wrap_scanned<S: TimelineHost>(
     p: &Pal,
@@ -540,9 +562,9 @@ pub(crate) fn markdown_styled_wrap_split<S: TimelineHost>(
                 highlights
                     .iter()
                     .map(|(rs, _)| {
-                        rs.iter()
-                            .filter(|r| r.start < r.end)
-                            .map(|r| enhanced.remap_range(r.clone()))
+                        normalize_highlight_ranges(rs)
+                            .into_iter()
+                            .map(|r| enhanced.remap_range(r))
                             .collect()
                     })
                     .collect()
